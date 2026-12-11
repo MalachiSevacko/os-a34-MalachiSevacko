@@ -7,6 +7,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "fs.h"
+#include "vmstat.h"
 
 /*
  * the kernel's page table.
@@ -536,4 +537,43 @@ vmprint(pagetable_t pt)
 {
   printk("root %p\n", (void *)pt);
   vmprintwalk(pt, 2, 0);
+}
+
+// Count page-table pages, including the current table.
+static uint64
+countptpages(pagetable_t pt)
+{
+  uint64 count = 1;
+
+  for (int i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+
+    if ((pte & PTE_V) &&
+        !(pte & (PTE_R | PTE_W | PTE_X))) {
+      count += countptpages((pagetable_t)PTE2PA(pte));
+    }
+  }
+
+  return count;
+}
+
+// Collect memory statistics for a process.
+void
+vmstats(pagetable_t pt, uint64 sz, struct vmstat *st)
+{
+  st->sz = sz;
+  st->resident = 0;
+  st->lazy = 0;
+
+  for (uint64 va = 0; va < sz; va += PGSIZE) {
+    pte_t *pte = walk(pt, va, 0);
+
+    if (pte != 0 && (*pte & PTE_V))
+      st->resident++;
+    else
+      st->lazy++;
+  }
+
+  st->ptpages = countptpages(pt);
+  st->freepages = kfreepages();
 }
